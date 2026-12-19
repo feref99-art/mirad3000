@@ -567,29 +567,19 @@
 
         <div class="flex-1 overflow-y-auto p-3.5">
 
-            <!-- تحميل وعرض خريطة المقاطعة الهرمية من لوحة التحكم -->
+            <!-- تحميل خريطة المقاطعة الهرمية تلقائياً من ملفات GitHub Pages -->
             <section class="mb-3 rounded-xl border border-sky-500/30 bg-slate-950/70 p-3 space-y-2">
                 <div class="flex items-center justify-between gap-2">
                     <div class="text-xs font-extrabold text-sky-200">
                         <i class="fas fa-map-marked-alt ml-1"></i> خريطة المقاطعة الهرمية
                     </div>
-                    <span id="mirad-dzi-panel-state" class="text-[9px] text-slate-400">لم يتم التحميل</span>
+                    <span id="mirad-dzi-panel-state" class="text-[9px] text-slate-400">جاهزة للتحميل التلقائي</span>
                 </div>
-                <label class="block text-[10px] text-slate-300">تحميل تلقائي من الموقع (والاختيار اليدوي متاح عند الحاجة)</label>
-                <label class="block w-full rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 px-3 py-2 text-center text-[10px] font-bold text-slate-200 cursor-pointer">
-                    <i class="fas fa-file-upload ml-1 text-sky-300"></i> اختيار ملف DZI
-                    <input id="mirad-dzi-file" type="file" accept=".dzi,application/xml,text/xml" class="hidden" onchange="handleMiradDziFile(event)">
-                </label>
-                <label class="block text-[10px] text-slate-300">اختياري: اختيار مجلد المربعات من الكمبيوتر</label>
-                <label class="block w-full rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 px-3 py-2 text-center text-[10px] font-bold text-slate-200 cursor-pointer">
-                    <i class="fas fa-folder-open ml-1 text-sky-300"></i> اختيار مجلد المربعات
-                    <input id="mirad-dzi-tiles" type="file" webkitdirectory directory multiple class="hidden" onchange="handleMiradDziTiles(event)">
-                </label>
                 <button id="mirad-dzi-show-button" type="button" onclick="showMiradDziDistrict()"
                     class="w-full rounded-lg border border-sky-400/40 bg-sky-500/20 hover:bg-sky-500/30 text-sky-100 py-2.5 text-xs font-extrabold transition cursor-pointer">
                     <i class="fas fa-eye ml-1"></i> مقاطعه 3/10
                 </button>
-                <p id="mirad-dzi-panel-hint" class="text-[9px] leading-4 text-slate-500">اضغط مقاطعه 3/10 لتحميل الصورة تلقائياً من الموقع. ويمكنك اختيار ملفات محلية عند الحاجة.</p>
+                <p id="mirad-dzi-panel-hint" class="text-[9px] leading-4 text-slate-400">تُحمّل الصورة تلقائياً من ملفات المشروع المنشورة على GitHub. لا حاجة لاختيار ملفات من الكمبيوتر.</p>
             </section>
 
 
@@ -2969,75 +2959,58 @@
             }
         }
 
-        // فتح الصورة الهرمية مباشرة من ملفات GitHub Pages دون اختيار ملفات من الكمبيوتر.
-        async function openMiradDziRemoteImage() {
+        async function showMiradDziDistrict() {
             try {
                 if (!window.OpenSeadragon) {
                     throw new Error('مكتبة OpenSeadragon غير محمّلة. تحقق من اتصال الإنترنت ثم أعد فتح MIRAD.');
                 }
+                const state = document.getElementById('mirad-dzi-panel-state');
+                const hint = document.getElementById('mirad-dzi-panel-hint');
+                if (state) state.textContent = 'جارٍ الاتصال بملفات الصورة…';
+                if (hint) hint.textContent = 'جارٍ تحميل image_pyramid.dzi ومربعات الصورة من GitHub Pages…';
 
-                const dziUrl = new URL('image_pyramid.dzi', window.location.href);
-                setMiradDziStatus('جارٍ تحميل ملف الصورة الهرمية من الموقع...');
-                const response = await fetch(dziUrl.href, { cache: 'no-cache' });
+                const dziUrl = new URL('image_pyramid.dzi', document.baseURI).href;
+                const response = await fetch(dziUrl, { cache: 'no-store' });
                 if (!response.ok) {
-                    throw new Error(`تعذر تحميل image_pyramid.dzi (HTTP ${response.status}).`);
+                    throw new Error(`تعذر العثور على image_pyramid.dzi على الموقع (HTTP ${response.status}). تأكد من رفع الملف إلى جذر المستودع.`);
                 }
-
                 const xmlText = await response.text();
                 const xml = new DOMParser().parseFromString(xmlText, 'application/xml');
-                if (xml.getElementsByTagName('parsererror').length) {
-                    throw new Error('ملف DZI المنشور ليس XML صالحاً.');
+                if (xml.getElementsByTagName('parsererror').length || !Array.from(xml.getElementsByTagName('*')).some(n => n.localName === 'Image')) {
+                    throw new Error('ملف image_pyramid.dzi المنشور غير صالح أو ليس ملف DZI.');
                 }
-                const imageNode = Array.from(xml.getElementsByTagName('*')).find(n => n.localName === 'Image');
-                const sizeNode = Array.from(xml.getElementsByTagName('*')).find(n => n.localName === 'Size');
-                if (!imageNode || !sizeNode) throw new Error('ملف DZI لا يحتوي على Image و Size.');
-
-                const format = (imageNode.getAttribute('Format') || 'jpg').replace(/^\./, '').toLowerCase();
-                const tileSize = Number(imageNode.getAttribute('TileSize') || 256);
-                const overlap = Number(imageNode.getAttribute('Overlap') || 0);
-                const width = Number(sizeNode.getAttribute('Width'));
-                const height = Number(sizeNode.getAttribute('Height'));
-                if (!(width > 0 && height > 0 && tileSize > 0)) throw new Error('أبعاد الصورة داخل ملف DZI غير صحيحة.');
-
-                const maxLevel = Math.ceil(Math.log2(Math.max(width, height)));
-                const tileBase = new URL('image_pyramid_files/', window.location.href).href;
-
-                for (const url of miradDziBlobUrls.values()) URL.revokeObjectURL(url);
-                miradDziBlobUrls.clear();
-                if (miradDziViewer) { try { miradDziViewer.destroy(); } catch (_) {} miradDziViewer = null; }
 
                 const mapEl = document.getElementById('map');
                 const viewerEl = document.getElementById('mirad-dzi-viewer');
-                const viewportEl = document.getElementById('map-viewport');
-                if (!mapEl || !viewerEl || !viewportEl) throw new Error('لم يتم العثور على مساحة عرض الصورة داخل MIRAD.');
+                if (!mapEl || !viewerEl) throw new Error('لم يتم العثور على مساحة عرض الصورة داخل MIRAD.');
 
-                Object.values(basemapLayers).forEach(layer => { if (map && map.hasLayer(layer)) map.removeLayer(layer); });
-                if (customBasemapLayer && map && map.hasLayer(customBasemapLayer)) map.removeLayer(customBasemapLayer);
+                if (miradDziViewer) { try { miradDziViewer.destroy(); } catch (_) {} miradDziViewer = null; }
+                for (const url of miradDziBlobUrls.values()) { try { URL.revokeObjectURL(url); } catch (_) {} }
+                miradDziBlobUrls.clear();
+
+                Object.values(basemapLayers).forEach(layer => { if (map.hasLayer(layer)) map.removeLayer(layer); });
+                if (customBasemapLayer && map.hasLayer(customBasemapLayer)) map.removeLayer(customBasemapLayer);
                 customBasemapLayer = null;
-                if (plotsLayerGroup && map && map.hasLayer(plotsLayerGroup)) map.removeLayer(plotsLayerGroup);
-                if (roadsTextsLayerGroup && map && map.hasLayer(roadsTextsLayerGroup)) map.removeLayer(roadsTextsLayerGroup);
+                if (plotsLayerGroup && map.hasLayer(plotsLayerGroup)) map.removeLayer(plotsLayerGroup);
+                if (roadsTextsLayerGroup && map.hasLayer(roadsTextsLayerGroup)) map.removeLayer(roadsTextsLayerGroup);
 
                 viewerEl.innerHTML = '';
-                Object.assign(viewerEl.style, {
-                    display: 'block', visibility: 'visible', width: '100%', height: '100%',
-                    minHeight: '300px', background: '#fff', position: 'absolute',
-                    inset: '0', zIndex: '500', overflow: 'hidden'
-                });
+                viewerEl.style.display = 'block';
+                viewerEl.style.visibility = 'visible';
+                viewerEl.style.width = '100%';
+                viewerEl.style.height = '100%';
+                viewerEl.style.minHeight = '300px';
+                viewerEl.style.background = '#fff';
+                viewerEl.style.position = 'absolute';
+                viewerEl.style.inset = '0';
+                viewerEl.style.zIndex = '500';
+                viewerEl.style.overflow = 'hidden';
                 mapEl.style.visibility = 'hidden';
+
                 setCustomBasemapTerraDrawState(true);
                 miradDziActive = true;
                 currentBasemapKey = 'custom';
                 updateBasemapChoice('custom');
-
-                const tileSource = new OpenSeadragon.TileSource({
-                    width, height, tileSize, tileOverlap: overlap, minLevel: 0, maxLevel
-                });
-                tileSource.getTileUrl = (level, x, y) => `${tileBase}${level}/${x}_${y}.${format}`;
-
-                const state = document.getElementById('mirad-dzi-panel-state');
-                if (state) state.textContent = 'تحميل تلقائي من الموقع';
-                const hint = document.getElementById('mirad-dzi-panel-hint');
-                if (hint) hint.textContent = 'يتم تحميل الصورة ومربعاتها مباشرة من GitHub Pages.';
 
                 miradDziViewer = OpenSeadragon({
                     element: viewerEl,
@@ -3055,40 +3028,33 @@
                     immediateRender: true,
                     gestureSettingsMouse: { clickToZoom: false, dblClickToZoom: true, scrollToZoom: true }
                 });
-
                 miradDziViewer.addHandler('open', () => {
                     miradDziViewer.forceResize();
                     miradDziViewer.viewport.goHome(true);
                     miradDziViewer.forceRedraw();
-                    setMiradDziStatus(`تم فتح الصورة ${width.toLocaleString('en-US')} × ${height.toLocaleString('en-US')}، جارٍ تحميل المربعات من الموقع...`);
-                });
-                miradDziViewer.addHandler('tile-loaded', () => {
-                    setMiradDziStatus('الصورة الهرمية تعمل ويتم تحميل المربعات تلقائياً من الموقع.');
+                    if (state) state.textContent = 'تم فتح الصورة';
+                    if (hint) hint.textContent = 'الصورة تعمل. استخدم عجلة الفأرة للتكبير والسحب للتنقل.';
+                    setMiradDziStatus('تم فتح الصورة الهرمية من GitHub Pages.');
                 });
                 miradDziViewer.addHandler('tile-load-failed', event => {
-                    console.error('MIRAD remote DZI tile-load-failed:', event);
-                    setMiradDziStatus('تعذر تحميل بعض مربعات الصورة. تحقق من وجود المجلد image_pyramid_files على GitHub.');
+                    console.error('MIRAD DZI tile-load-failed:', event);
+                    setMiradDziStatus('تعذر تحميل بعض مربعات الصورة. تحقق من رفع مجلد image_pyramid_files كاملاً.');
                 });
                 miradDziViewer.addHandler('open-failed', event => {
-                    console.error('MIRAD remote DZI open-failed:', event);
-                    setMiradDziStatus('فشل فتح الصورة الهرمية من الموقع.');
+                    console.error('MIRAD DZI open-failed:', event);
+                    setMiradDziStatus('فشل فتح DZI. تحقق من نشر مجلد image_pyramid_files.');
                 });
-                miradDziViewer.open(tileSource);
-                showToast('جارٍ عرض مقاطعة 3/10 من الموقع.');
+                miradDziViewer.open(dziUrl);
+                showToast('جارٍ تحميل مقاطعة 3/10 من GitHub…');
             } catch (error) {
-                console.error('MIRAD remote DZI error:', error);
-                setMiradDziStatus('تعذر التحميل التلقائي: ' + (error.message || error));
-                showToast('تعذر تحميل الصورة من الموقع: ' + (error.message || error), 'error');
+                console.error('MIRAD DZI remote load error:', error);
+                const state = document.getElementById('mirad-dzi-panel-state');
+                const hint = document.getElementById('mirad-dzi-panel-hint');
+                if (state) state.textContent = 'تعذر التحميل';
+                if (hint) hint.textContent = error.message || String(error);
+                setMiradDziStatus('خطأ في التحميل التلقائي: ' + (error.message || error));
+                showToast('تعذر تحميل الصورة: ' + (error.message || error), 'error');
             }
-        }
-
-        function showMiradDziDistrict() {
-            // إذا اختار المستخدم ملفات محلية يدوياً، أبقِ مسار التحميل المحلي متاحاً.
-            if (miradDziFile && miradDziTileFiles && miradDziTileFiles.size) {
-                openMiradDziImage();
-                return;
-            }
-            openMiradDziRemoteImage();
         }
 
         function tileMapCountLabel() {
